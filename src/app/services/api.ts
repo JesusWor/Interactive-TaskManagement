@@ -94,12 +94,48 @@ export const authApi = {
   getToken: () => accessToken,
 }
 
+// ─── Helpers de conversión camelCase ↔ snake_case ─────────────────────────────
+function isPlainObject(v: any) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)
+}
+function snakeToCamel(s: string) {
+  return s.replace(/_([a-zA-Z0-9])/g, (_, c) => c.toUpperCase())
+}
+function camelToSnake(s: string) {
+  return s.replace(/[A-Z]/g, c => '_' + c.toLowerCase())
+}
+function deepTransform(value: any, fn: (s: string) => string): any {
+  if (Array.isArray(value)) return value.map(v => deepTransform(v, fn))
+  if (isPlainObject(value)) {
+    const out: Record<string, any> = {}
+    for (const [k, v] of Object.entries(value)) out[fn(k)] = deepTransform(v, fn)
+    return out
+  }
+  return value
+}
+const toApi = (data: any) => deepTransform(data, camelToSnake)
+const fromApi = <T,>(data: any): T => deepTransform(data, snakeToCamel)
+
+// Caso especial: frontend usa `order`, backend usa `sort_order`
+function taskToApi(data: any) {
+  const { order, ...rest } = data
+  const out = toApi(rest)
+  if (order !== undefined) out.sort_order = order
+  return out
+}
+function taskFromApi(data: any) {
+  const { sort_order, ...rest } = data ?? {}
+  const out = fromApi<any>(rest)
+  if (sort_order !== undefined) out.order = sort_order
+  return out
+}
+
 // ─── Projects ────────────────────────────────────────────────────────────────
 export const projectsApi = {
-  list: () => request<{ projects: any[] }>('/projects').then(d => d.projects),
-  get:  (id: string) => request<{ project: any }>(`/projects/${id}`).then(d => d.project),
-  create: (data: any) => request<{ project: any }>('/projects', { method: 'POST', body: JSON.stringify(data) }).then(d => d.project),
-  update: (id: string, data: any) => request<{ project: any }>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }).then(d => d.project),
+  list: () => request<{ projects: any[] }>('/projects').then(d => d.projects.map(p => fromApi<any>(p))),
+  get:  (id: string) => request<{ project: any }>(`/projects/${id}`).then(d => fromApi<any>(d.project)),
+  create: (data: any) => request<{ project: any }>('/projects', { method: 'POST', body: JSON.stringify(toApi(data)) }).then(d => fromApi<any>(d.project)),
+  update: (id: string, data: any) => request<{ project: any }>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(toApi(data)) }).then(d => fromApi<any>(d.project)),
   delete: (id: string) => request(`/projects/${id}`, { method: 'DELETE' }),
   addMember:    (id: string, user_id: string) => request(`/projects/${id}/members`, { method: 'POST', body: JSON.stringify({ user_id }) }),
   removeMember: (id: string, userId: string)  => request(`/projects/${id}/members/${userId}`, { method: 'DELETE' }),
@@ -109,30 +145,28 @@ export const projectsApi = {
 export const tasksApi = {
   list: (params?: Record<string, string>) => {
     const qs = params ? '?' + new URLSearchParams(params).toString() : ''
-    return request<{ tasks: any[] }>(`/tasks${qs}`).then(d => d.tasks)
+    return request<{ tasks: any[] }>(`/tasks${qs}`).then(d => d.tasks.map(taskFromApi))
   },
-  get:    (id: string) => request<{ task: any }>(`/tasks/${id}`).then(d => d.task),
-  create: (data: any)  => request<{ task: any }>('/tasks', { method: 'POST', body: JSON.stringify(data) }).then(d => d.task),
-  update: (id: string, data: any) => request<{ task: any }>(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(data) }).then(d => d.task),
+  get:    (id: string) => request<{ task: any }>(`/tasks/${id}`).then(d => taskFromApi(d.task)),
+  create: (data: any)  => request<{ task: any }>('/tasks', { method: 'POST', body: JSON.stringify(taskToApi(data)) }).then(d => taskFromApi(d.task)),
+  update: (id: string, data: any) => request<{ task: any }>(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(taskToApi(data)) }).then(d => taskFromApi(d.task)),
   delete: (id: string) => request(`/tasks/${id}`, { method: 'DELETE' }),
 
-  // Subtasks
-  addSubtask:    (taskId: string, title: string) => request<{ subtask: any }>(`/tasks/${taskId}/subtasks`, { method: 'POST', body: JSON.stringify({ title }) }).then(d => d.subtask),
-  toggleSubtask: (taskId: string, subtaskId: string) => request<{ subtask: any }>(`/tasks/${taskId}/subtasks/${subtaskId}/toggle`, { method: 'PATCH' }).then(d => d.subtask),
+  addSubtask:    (taskId: string, title: string) => request<{ subtask: any }>(`/tasks/${taskId}/subtasks`, { method: 'POST', body: JSON.stringify({ title }) }).then(d => fromApi<any>(d.subtask)),
+  toggleSubtask: (taskId: string, subtaskId: string) => request<{ subtask: any }>(`/tasks/${taskId}/subtasks/${subtaskId}/toggle`, { method: 'PATCH' }).then(d => fromApi<any>(d.subtask)),
   deleteSubtask: (taskId: string, subtaskId: string) => request(`/tasks/${taskId}/subtasks/${subtaskId}`, { method: 'DELETE' }),
 
-  // Notes
-  getNotes: (taskId: string) => request<{ notes: any[] }>(`/tasks/${taskId}/notes`).then(d => d.notes),
-  addNote:  (taskId: string, content: string) => request<{ note: any }>(`/tasks/${taskId}/notes`, { method: 'POST', body: JSON.stringify({ content }) }).then(d => d.note),
+  getNotes: (taskId: string) => request<{ notes: any[] }>(`/tasks/${taskId}/notes`).then(d => d.notes.map(n => fromApi<any>(n))),
+  addNote:  (taskId: string, content: string) => request<{ note: any }>(`/tasks/${taskId}/notes`, { method: 'POST', body: JSON.stringify({ content }) }).then(d => fromApi<any>(d.note)),
   deleteNote: (taskId: string, noteId: string) => request(`/tasks/${taskId}/notes/${noteId}`, { method: 'DELETE' }),
 }
 
 // ─── Users ───────────────────────────────────────────────────────────────────
 export const usersApi = {
-  list: () => request<{ users: any[] }>('/users').then(d => d.users),
-  get:  (id: string) => request<{ user: any }>(`/users/${id}`).then(d => d.user),
-  update: (id: string, data: any) => request<{ user: any }>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }).then(d => d.user),
-  getNotifications: () => request<{ notifications: any[] }>('/users/me/notifications').then(d => d.notifications),
+  list: () => request<{ users: any[] }>('/users').then(d => d.users.map(u => fromApi<any>(u))),
+  get:  (id: string) => request<{ user: any }>(`/users/${id}`).then(d => fromApi<any>(d.user)),
+  update: (id: string, data: any) => request<{ user: any }>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }).then(d => fromApi<any>(d.user)),
+  getNotifications: () => request<{ notifications: any[] }>('/users/me/notifications').then(d => d.notifications.map(n => fromApi<any>(n))),
   markNotificationsRead: () => request('/users/me/notifications/read', { method: 'PATCH' }),
 }
 
